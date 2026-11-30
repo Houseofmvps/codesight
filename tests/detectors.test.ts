@@ -248,6 +248,43 @@ def create_user():
     assert.ok(routes.some((r: any) => r.method === "GET" && r.path === "/users"));
   });
 
+  it("resolves nested FastAPI router prefixes and include_router cascades (issue #55)", async () => {
+    const dir = await writeFixture("fastapi-cascade-prefixes", {
+      "requirements.txt": "fastapi\nuvicorn\n",
+      "main.py": `from backend.routers.v1 import consumer
+
+API_V1_PREFIX: Final[str] = '/api/v1'
+
+app.include_router(
+    consumer.consumer_router,
+    prefix=f"{API_V1_PREFIX}/consumer",
+)
+`,
+      "backend/routers/v1/consumer/__init__.py": `from fastapi import APIRouter
+from backend.routers.v1.consumer import post_notification
+
+consumer_router = r = APIRouter()
+
+r.include_router(post_notification.router)
+`,
+      "backend/routers/v1/consumer/post_notification.py": `from fastapi import APIRouter, status
+
+router = APIRouter()
+
+@router.post('/notification', status_code=status.HTTP_201_CREATED)
+def post_notification():
+    return {"status": "ok"}
+`
+    });
+    const project = await mods.detectProject(dir);
+    const files = await mods.collectFiles(dir);
+    const routes = await mods.detectRoutes(files, project);
+    assert.ok(
+      routes.some((r: any) => r.method === "POST" && r.path === "/api/v1/consumer/notification"),
+      `Expected POST /api/v1/consumer/notification, got: ${routes.map((r: any) => `${r.method} ${r.path}`).join(", ")}`
+    );
+  });
+
   it("detects Django URL patterns", async () => {
     const dir = await writeFixture("django-app", {
       "requirements.txt": "django\n",
