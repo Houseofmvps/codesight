@@ -1579,3 +1579,94 @@ describe("Dot-folder inclusion via .codesightignore negation", async () => {
     );
   });
 });
+
+describe("Unity Project Detection", () => {
+  it("detects Unity project, MonoBehaviours, ScriptableObjects, scenes, and prefabs (issue #49)", async () => {
+    const mods = await loadModules();
+    const dir = await writeFixture("unity-game-project", {
+      "ProjectSettings/ProjectVersion.txt": "m_EditorVersion: 2022.3.20f1\n",
+      "Packages/manifest.json": JSON.stringify({
+        dependencies: {
+          "com.unity.ugui": "1.0.0",
+        },
+      }),
+      "Library/ScriptAssemblies/Ignored.cs": "public class ShouldBeIgnored {}",
+      "Assets/Scripts/PlayerController.cs": `using UnityEngine;
+using UnityEngine.SceneManagement;
+
+public class PlayerController : MonoBehaviour
+{
+    [SerializeField] private float moveSpeed = 5f;
+    public GameObject bulletPrefab;
+    private int internalCounter = 0;
+    public const int MaxHealth = 100;
+
+    public void LoadNextLevel()
+    {
+        SceneManager.LoadScene("Level1");
+    }
+}
+`,
+      "Assets/Scripts/WeaponData.cs": `using UnityEngine;
+
+[CreateAssetMenu(menuName = "Game/WeaponData")]
+public class WeaponData : ScriptableObject
+{
+    public string weaponName;
+    [SerializeField] private int damage = 25;
+    public ProjectileConfig projectile;
+}
+`,
+      "Assets/Scenes/MainMenu.unity": `%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100001
+GameObject:
+  m_Name: Main Camera
+--- !u!1 &100002
+GameObject:
+  m_Name: Canvas
+`,
+      "Assets/Prefabs/Player.prefab": `%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &200001
+GameObject:
+  m_Name: PlayerRoot
+`,
+    });
+
+    const project = await mods.detectProject(dir);
+    assert.equal(project.language, "csharp");
+    assert.ok(project.frameworks.includes("unity"), `Expected unity in frameworks, got ${project.frameworks.join(", ")}`);
+    assert.ok(project.orms.includes("unity"), `Expected unity in orms, got ${project.orms.join(", ")}`);
+    assert.equal(project.componentFramework, "unity");
+
+    const files = await mods.collectFiles(dir);
+    assert.ok(!files.some((f: string) => f.includes("Library")), "Library/ should be ignored");
+
+    const components = await mods.detectComponents(files, project);
+    const player = components.find((c: any) => c.name === "PlayerController");
+    assert.ok(player, `Expected PlayerController component, got ${components.map((c: any) => c.name).join(", ")}`);
+    assert.ok(player.props.includes("moveSpeed"), "Expected [SerializeField] moveSpeed in props");
+    assert.ok(player.props.includes("bulletPrefab"), "Expected public bulletPrefab in props");
+    assert.ok(!player.props.includes("internalCounter"), "Non-serialized private field should not be in props");
+    assert.ok(!player.props.includes("MaxHealth"), "const field should not be in props");
+
+    const schemas = await mods.detectSchemas(files, project);
+    const weapon = schemas.find((s: any) => s.name === "WeaponData");
+    assert.ok(weapon, `Expected WeaponData ScriptableObject schema, got ${schemas.map((s: any) => s.name).join(", ")}`);
+    assert.ok(weapon.fields.some((f: any) => f.name === "weaponName" && f.type === "string"));
+    assert.ok(weapon.fields.some((f: any) => f.name === "damage" && f.type === "int" && f.flags.includes("serialized")));
+    assert.ok(weapon.relations.includes("projectile: ProjectileConfig"));
+
+    const routes = await mods.detectRoutes(files, project);
+    const mainMenu = routes.find((r: any) => r.method === "SCENE" && r.path === "/MainMenu");
+    assert.ok(mainMenu, `Expected SCENE /MainMenu route, got ${routes.map((r: any) => `${r.method} ${r.path}`).join(", ")}`);
+    assert.deepEqual(mainMenu.params, ["Main Camera", "Canvas"]);
+
+    const prefab = routes.find((r: any) => r.method === "PREFAB" && r.path === "/Player");
+    assert.ok(prefab, "Expected PREFAB /Player route");
+    assert.deepEqual(prefab.params, ["PlayerRoot"]);
+
+    assert.ok(routes.some((r: any) => r.method === "SCENE" && r.path === "/Level1"), "Expected SceneManager.LoadScene route /Level1");
+  });
+});

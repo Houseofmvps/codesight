@@ -94,6 +94,8 @@ export async function detectComponents(
       return detectAngularComponents(files, project);
     case "scenegraph":
       return detectSceneGraphComponents(files, project);
+    case "unity":
+      return detectUnityComponents(files, project);
     default: {
       // SwiftUI: no componentFramework flag — detect if swiftui/vapor framework present
       if (
@@ -522,6 +524,34 @@ async function detectSceneGraphComponents(
       isClient: true,
       isServer: false,
     });
+  }
+
+  return components;
+}
+
+// --- Unity MonoBehaviours ---
+async function detectUnityComponents(
+  files: string[],
+  project: ProjectInfo
+): Promise<ComponentInfo[]> {
+  const { extractUnityMonoBehaviours } = await import("../ast/extract-unity.js");
+  const csFiles = files.filter(
+    (f) => f.endsWith(".cs") && !f.includes("/Editor/") && !f.includes("\\Editor\\") && !f.endsWith("Tests.cs")
+  );
+  const components: ComponentInfo[] = [];
+
+  for (const file of csFiles) {
+    const content = await readFileSafe(file);
+    if (!content) continue;
+    if (
+      !content.includes("MonoBehaviour") &&
+      !content.includes("NetworkBehaviour") &&
+      !content.includes("StateMachineBehaviour")
+    ) {
+      continue;
+    }
+    const rel = relative(project.root, file).replace(/\\/g, "/");
+    components.push(...extractUnityMonoBehaviours(rel, content));
   }
 
   return components;
