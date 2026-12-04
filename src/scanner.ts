@@ -39,6 +39,11 @@ const IGNORE_DIRS = new Set([
   "target",    // Rust / cargo — build output, compiled binaries + cached deps
   ".roku-deploy-staging", // Roku / roku-deploy — staging artifacts
   "roku_modules",        // Roku / ropm — third-party dependencies, analogous to node_modules
+  "Library",             // Unity — package cache and imported asset database
+  "Temp",                // Unity — temporary build artifacts
+  "Obj",                 // Unity / C# — intermediate compiler outputs
+  "Logs",                // Unity — editor and player logs
+  "MemoryCaptures",      // Unity — profiler captures
 ]);
 
 const CODE_EXTENSIONS = new Set([
@@ -62,6 +67,8 @@ const CODE_EXTENSIONS = new Set([
   ".dart",
   ".swift",
   ".cs",
+  ".unity",
+  ".prefab",
   ".brs",
   ".bs",
   ".xml",
@@ -314,6 +321,7 @@ export async function detectProject(root: string): Promise<ProjectInfo> {
       laravel: "php", php: "php",
       actix: "rust", axum: "rust",
       aspnet: "csharp",
+      unity: "csharp",
       gin: "go", fiber: "go", echo: "go", chi: "go", "go-net-http": "go",
       "roku-scenegraph": "brightscript",
     };
@@ -477,6 +485,9 @@ async function hasDirectWorkspaceManifest(dir: string): Promise<boolean> {
 
   // Roku channel — plain-text `manifest` file at dir root
   if (await hasRokuManifest(dir)) return true;
+
+  // Unity project — ProjectSettings/ProjectVersion.txt
+  if (await isUnityProject(dir)) return true;
 
   try {
     const entries = await readdir(dir);
@@ -693,6 +704,11 @@ async function detectFrameworks(
     frameworks.push("roku-scenegraph");
   }
 
+  // Unity — ProjectSettings/ProjectVersion.txt or Assets/ + Packages/manifest.json
+  if (await isUnityProject(root)) {
+    frameworks.push("unity");
+  }
+
   // Android
   const hasAndroidManifest =
     (await fileExists(join(root, "app", "src", "main", "AndroidManifest.xml"))) ||
@@ -799,6 +815,10 @@ async function detectORMs(
     orms.push("scenegraph");
   }
 
+  if (await isUnityProject(root)) {
+    orms.push("unity");
+  }
+
   // Entity Framework (ASP.NET) — check all csproj files
   const allCsprojForOrm = await findAllCsproj(root);
   for (const cp of allCsprojForOrm) {
@@ -825,6 +845,7 @@ function detectComponentFramework(
   if (frameworks.includes("android")) return "jetpack-compose";
   if (frameworks.includes("angular")) return "angular";
   if (frameworks.includes("roku-scenegraph")) return "scenegraph";
+  if (frameworks.includes("unity")) return "unity";
   return "unknown";
 }
 
@@ -856,6 +877,7 @@ async function detectLanguage(
     try { return (await readdir(root)).some((e) => e.endsWith(".csproj") || e.endsWith(".sln")); } catch { return false; }
   })();
   const hasRokuChannel = await hasRokuManifest(root) || await detectBrighterScriptTemplateRoot(root) || !!deps["brighterscript"];
+  const hasUnity = await isUnityProject(root);
 
   const langs: string[] = [];
   if (hasTsConfig || deps["typescript"]) langs.push("typescript");
@@ -869,7 +891,7 @@ async function detectLanguage(
   if (hasComposerJson) langs.push("php");
   if (hasPubspec) langs.push("dart");
   if (hasPackageSwift) langs.push("swift");
-  if (hasCsproj) langs.push("csharp");
+  if (hasCsproj || hasUnity) langs.push("csharp");
   if (hasRokuChannel) langs.push("brightscript");
 
   if (langs.length > 1) {
@@ -1072,6 +1094,12 @@ async function detectNonJSWorkspace(
   if (await hasRokuManifest(wsPath)) {
     frameworks.push("roku-scenegraph");
     orms.push("scenegraph");
+  }
+
+  // Unity (workspace-level)
+  if (await isUnityProject(wsPath)) {
+    frameworks.push("unity");
+    orms.push("unity");
   }
 
   if (frameworks.length === 0) return null;
@@ -1330,6 +1358,24 @@ async function findAllCsproj(dir: string, depth = 0, results: string[] = []): Pr
     }
   } catch {}
   return results;
+}
+
+/**
+ * Check whether a directory is a Unity project.
+ * Recognizes standard Unity projects via `ProjectSettings/ProjectVersion.txt`,
+ * or `Assets/` paired with `Packages/manifest.json` referencing `com.unity.`.
+ */
+async function isUnityProject(dir: string): Promise<boolean> {
+  if (await fileExists(join(dir, "ProjectSettings", "ProjectVersion.txt"))) {
+    return true;
+  }
+  if (await fileExists(join(dir, "Assets"))) {
+    try {
+      const manifest = await readFile(join(dir, "Packages", "manifest.json"), "utf-8");
+      if (manifest.includes("com.unity.")) return true;
+    } catch {}
+  }
+  return false;
 }
 
 /**

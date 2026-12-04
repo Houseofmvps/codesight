@@ -123,6 +123,9 @@ export async function detectRoutes(
       case "roku-scenegraph":
         routes.push(...(await detectRokuScreens(files, project, config)));
         break;
+      case "unity":
+        routes.push(...(await detectUnityRoutes(files, project)));
+        break;
     }
   }
 
@@ -1959,4 +1962,34 @@ function parsePythonMountsToGraph(
       mountEdges.set(targetFile, { prefix: fullPrefix, mountedBy: sourceFile });
     }
   }
+}
+
+// --- Unity Scenes & Prefabs ---
+async function detectUnityRoutes(
+  files: string[],
+  project: ProjectInfo
+): Promise<RouteInfo[]> {
+  const { extractUnityAssetRoute, extractUnitySceneLoadRoutes } = await import("../ast/extract-unity.js");
+  const routes: RouteInfo[] = [];
+
+  // 1. .unity scene files and .prefab files
+  const assetFiles = files.filter((f) => f.endsWith(".unity") || f.endsWith(".prefab"));
+  for (const file of assetFiles) {
+    const content = await readFileSafe(file);
+    if (!content) continue;
+    const rel = relative(project.root, file).replace(/\\/g, "/");
+    const route = extractUnityAssetRoute(rel, content);
+    if (route) routes.push(route);
+  }
+
+  // 2. SceneManager.LoadScene / LoadSceneAsync calls in C# scripts
+  const csFiles = files.filter((f) => f.endsWith(".cs"));
+  for (const file of csFiles) {
+    const content = await readFileSafe(file);
+    if (!content || !content.includes("LoadScene")) continue;
+    const rel = relative(project.root, file).replace(/\\/g, "/");
+    routes.push(...extractUnitySceneLoadRoutes(rel, content));
+  }
+
+  return routes;
 }

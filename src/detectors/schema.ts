@@ -75,6 +75,9 @@ export async function detectSchemas(
       case "scenegraph":
         models.push(...(await detectSceneGraphSchemas(files, project)));
         break;
+      case "unity":
+        models.push(...(await detectUnitySchemas(files)));
+        break;
     }
   }
 
@@ -1121,6 +1124,22 @@ async function detectSceneGraphSchemas(
       orm: "scenegraph",
       confidence: "regex",
     });
+  }
+
+  return models;
+}
+
+// ─── Unity ScriptableObjects ──────────────────────────────────────────────────
+
+async function detectUnitySchemas(files: string[]): Promise<SchemaModel[]> {
+  const { extractUnityScriptableObjects } = await import("../ast/extract-unity.js");
+  const csFiles = files.filter((f) => f.endsWith(".cs"));
+  const models: SchemaModel[] = [];
+
+  for (const file of csFiles) {
+    const content = await readFileSafe(file);
+    if (!content || !content.includes("ScriptableObject")) continue;
+    models.push(...extractUnityScriptableObjects(content));
   }
 
   return models;
